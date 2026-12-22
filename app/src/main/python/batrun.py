@@ -777,7 +777,9 @@ class Interp:
             eol = m.group(1)
         cq, sq = ("`", "'") if back else ("'", '"')
         if len(items) > 1 and items[0] == items[-1] == cq:
-            data = decode(self.capture(Parser(items[1:-1].replace("%", PCT)).program()))
+            # всередині '...' знаки > | & пишуть як ^> ^| ^&
+            cmd = re.sub(r'("[^"]*")|\^(.)', lambda m: m.group(1) or m.group(2), items[1:-1])
+            data = decode(self.capture(Parser(cmd.replace("%", PCT)).program()))
         elif len(items) > 1 and items[0] == items[-1] == sq:
             data = items[1:-1]
         else:
@@ -839,7 +841,7 @@ class Interp:
         if low.endswith((".py", ".pyw", ".bat", ".cmd")):
             return self.launch(first, rest)
         # echo.  cd..  del/q  та подібні злиті форми
-        m2 = re.match(r"(echo)(?=[.:(/\\+,;=\[\]]|$)|(cd|chdir)(?=[.\\/]|$)|([a-z]+)(?=/|$)", low)
+        m2 = re.match(r"(echo)(?=[.:(/\\+,;=\[\]]|$)|(cd|chdir)(?=[.\\/]|$)|([a-z]+3?)(?=/|$)", low)
         name = m2.group(1) or m2.group(2) or m2.group(3) if m2 else ""
         fn = getattr(self, "do_" + name, None) if name else None
         if fn:
@@ -895,7 +897,7 @@ class Interp:
             argv = [path] + [self.to_arg(a) for a in args[1:]]
             target = ("file", path)
         if target[1] == "pip":
-            return self.do_pip("")
+            return self.simple("pip " + " ".join(args[2:]))
         self.err = run_python(target, argv, self)
 
     @staticmethod
@@ -907,8 +909,93 @@ class Interp:
         return fix_case(a) if "/" in a or "." in a else a
 
     def do_pip(self, rest):
-        self.fail("pip на телефоні не працює. Бібліотеки додаються під час збирання "
-                  "застосунку: допиши назву у файл app/requirements.txt на GitHub.")
+        args = [unquote(a) for a in split_args(rest)]
+        if args and args[0] in ("--version", "-V"):
+            print("pip (вбудований у BatPy)")
+            self.err = 0
+            return
+        action, args = (args[0], args[1:]) if args else ("", [])
+        names, i = [], 0
+        while i < len(args):
+            if args[i] in ("-r", "--requirement") and i + 1 < len(args):
+                i += 1
+                with open(win_path(args[i]), "rb") as f:
+                    lines = decode(f.read()).splitlines()
+                names += [x.split("#")[0].strip() for x in lines]
+            elif not args[i].startswith("-"):
+                names.append(args[i])
+            i += 1
+        names = [re.match(r"[\w.-]*", n).group() for n in names]
+        names = [n for n in names if n and n.lower() not in ("pip", "setuptools", "wheel")]
+        missing = [n for n in names if not has_library(n)]
+        if action in ("install", "show") and not missing:
+            for n in names:
+                print("Бібліотека %s вже є" % n)
+            self.err = 0
+            return
+        self.fail("%spip на телефоні не працює. Бібліотеки додаються під час збирання "
+                  "застосунку: допиши назву у файл app/requirements.txt на GitHub."
+                  % ("Немає бібліотеки %s. " % ", ".join(missing) if missing else ""))
+
+    do_pip3 = do_pip
+
+    def do_where(self, rest):
+        flags, names = self.files(rest)
+        found = True
+        for n in map(unquote, names):
+            low = n.lower()
+            if low in PYTHONS or low in ("pip", "pip3", "pip.exe"):
+                hits = [low if low.endswith(".exe") else low + ".exe"]
+            else:
+                p = win_path(n)
+                hits = wild(p) if has_wild(p) else \
+                    [q for q in (fix_case(p + e) for e in ("", ".bat", ".cmd"))
+                     if os.path.isfile(q)]
+                hits = [os.path.abspath(h) for h in hits]
+            found = found and bool(hits)
+            if "/q" not in flags:
+                for h in hits:
+                    print(h)
+                if not hits:
+                    print("Не знайдено: %s" % n, file=sys.stderr)
+        self.err = 0 if found and names else 1
+
+    def do_findstr(self, rest):
+        self.filter(rest, True)
+
+    def do_find(self, rest):
+        self.filter(rest, False)
+
+    def filter(self, rest, many):
+        flags, paths, want = "", [], []
+        for a in split_args(rest):
+            if re.match(r"(?i)/c:", a):
+                want.append(unquote(a[3:]))
+            elif re.match(r"^(/[a-zA-Z])+$", a):
+                flags += a.lower()
+            elif not want:
+                want = unquote(a).split() if many else [unquote(a)]
+            else:
+                paths.append(win_path(a))
+        flag = re.I if "/i" in flags else 0
+        regex = many and "/l" not in flags
+        rules = [re.compile(w if regex else re.escape(w), flag) for w in want]
+        if paths:
+            text = ""
+            for p in paths:
+                for h in wild(p) if has_wild(p) else [p]:
+                    with open(h, "rb") as f:
+                        text += decode(f.read()) + "\n"
+        else:
+            text = sys.stdin.read() if not isinstance(sys.stdin, ScreenIn) else ""
+        hits = [x for x in text.splitlines()
+                if any(r.search(x) for r in rules) != ("/v" in flags)]
+        if "/c" in flags and not many:
+            print(len(hits))
+        else:
+            for x in hits:
+                print(x)
+        self.err = 0 if hits else 1
 
     def do_echo(self, rest):
         if rest[:1] in tuple(".:(/\\+,;=[]"):
@@ -1347,6 +1434,21 @@ def run_python(target, argv, interp):
             f = getattr(sys.modules[name], "__file__", None)
             if f and os.path.realpath(f).startswith(roots):
                 del sys.modules[name]
+
+
+def has_library(name):
+    import importlib.metadata
+    import importlib.util
+    try:
+        importlib.metadata.version(name)
+        return True
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    module = {"pillow": "PIL"}.get(name.lower(), name.replace("-", "_"))
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def show_error(e, script):

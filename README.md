@@ -17,7 +17,7 @@ Android-застосунок, який запускає bat-файли з Python
 - запуск: `python`, `py`, `call`, `start`, `cmd /c`, `os.system` зі скриптів
 - логіка: `if`, `for` (також `/L /R /D /F`), `goto`, `call :мітка`, `&&`, `||`, `&`, `|`, `>`, `>>`, `<`, `2>&1`
 - змінні: `set`, `set /a`, `set /p`, `setlocal`, `%~dp0`, `%%~nxf`, `!змінна!`
-- файли: `copy` (і `a+b`), `xcopy`, `move`, `ren`, `del`, `md`, `rd`, `cd`, `pushd`, `popd`, `dir`, `type`, `fc`
+- файли: `copy` (і `a+b`), `xcopy`, `move`, `ren`, `del`, `md`, `rd`, `cd`, `pushd`, `popd`, `dir`, `type`, `fc`, `where`, `find`, `findstr`
 - інше: `echo`, `pause`, `timeout`, `cls`, `title`, `color`
 
 ## Чого не вміє

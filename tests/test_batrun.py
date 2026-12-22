@@ -132,6 +132,24 @@ class T(unittest.TestCase):
         self.put("c.bat", "@echo off\r\necho Розпаковую файл".encode("cp1251"))
         b = Bridge(); batrun.run(self.d + "/c.bat", "", b); self.assertEqual(b.out, "Розпаковую файл\n")
 
+    def test_python_checks(self):
+        for check in (
+            "where python >nul 2>nul\nif errorlevel 1 (echo bad) else (echo ok)",
+            "where /q py\nif %errorlevel% neq 0 (echo bad) else echo ok",
+            'set "PY="\nwhere py >nul 2>&1 && set "PY=py -3"\nif not defined PY (where python >nul 2>&1 && set "PY=python")\nif not defined PY (\necho bad\n) else (\n%PY% -c "print(\'ok\')"\n)',
+            "python --version >nul 2>&1\nif not %errorlevel%==0 goto bad\necho ok\ngoto :eof\n:bad\necho bad",
+            "py -3 --version >nul 2>&1 || (echo bad & exit /b 1)\necho ok",
+            "set P=\nfor /f \"delims=\" %%i in ('where python 2^>nul') do set P=%%i\nif \"%P%\"==\"\" (echo bad) else \"%P%\" -c \"print('ok')\"",
+            "python --version 2>&1 | findstr /i \"python\" >nul\nif errorlevel 1 (echo bad) else echo ok",
+            "python -m pip --version >nul\nif errorlevel 1 (echo bad) else echo ok",
+        ):
+            with self.subTest(check):
+                self.assertEqual(self.bat(check), "ok\n")
+        self.eq("where nosuch 2>nul || echo none", "none\n")
+        self.assertIn("nosuchlib", self.bat("pip3 install nosuchlib==1.0\nif errorlevel 1 echo e"))
+        self.put("json_req.txt", "json>=1 # x\n")
+        self.bat("python -m pip install --quiet -r json_req.txt", code=0)
+
     def test_buffer(self):
         self.put("s.py", "import sys\nsys.stdout.buffer.write(b'raw')\nsys.stdout.reconfigure(encoding='utf-8')")
         self.eq("python s.py", "raw")
